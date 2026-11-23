@@ -13,7 +13,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework.throttling import AnonRateThrottle
 from django.conf import settings
-from rd_flip_be.models import PhotoSelection, SelectionPhoto, User, UserPlan
+from rd_flip_be.models import CreditTransaction, PhotoSelection, SelectionPhoto, User, UserPlan
 from rd_flip_be.credits import create_credit_transaction
 from rd_flip_be.responses import api_success, api_fail
 from apps.flipbooks.s3 import canonical_image_url, delete_s3_prefix, presign_image_url, presign_image_urls
@@ -193,6 +193,22 @@ def active_selection_plan(user):
     return next((row for row in rows if row.plan.product == "photo_selection"), rows[0] if rows else None)
 
 
+def selection_charge_note(album_id):
+    return f"Photo selection folder {album_id}"
+
+
+def selection_already_charged(user, album_id):
+    return CreditTransaction.objects.filter(user=user, credit_type="usage", description=selection_charge_note(album_id)).exists()
+
+
+def charge_selection_credit(user, plan, album_id):
+    if selection_already_charged(user, album_id):
+        return
+    plan.credits_used += 1
+    plan.save(update_fields=["credits_used", "updated_at"])
+    create_credit_transaction(user=user, credit_type="usage", credits=-1, user_plan=plan, description=selection_charge_note(album_id))
+
+
 class AlbumsView(APIView):
     permission_classes = (IsAuthenticated,)
 
@@ -216,16 +232,13 @@ class AlbumsView(APIView):
                 except IntegrityError:
                     if attempt == 19:
                         raise
-            if not values["photos"]:
-                return api_success("Gallery draft saved", {"album": album_data(album)}, http_status=201)
-            SelectionPhoto.objects.bulk_create([
-                SelectionPhoto(album=album, original_name=row_photo["name"], image_url=row_photo["imageUrl"], drive_file_id=row_photo["objectKey"], original_relative_path=row_photo["originalRelativePath"], category=row_photo.get("category") or "")
-                for row_photo in values["photos"]
-            ])
-            row.credits_used += 1
-            row.save(update_fields=["credits_used", "updated_at"])
-            create_credit_transaction(user=user, credit_type="usage", credits=-1, user_plan=row, description=f"Photo selection folder {album.id}")
-        return api_success("Folder created", {"album": album_data(album)}, http_status=201)
+            if values["photos"]:
+                SelectionPhoto.objects.bulk_create([
+                    SelectionPhoto(album=album, original_name=row_photo["name"], image_url=row_photo["imageUrl"], drive_file_id=row_photo["objectKey"], original_relative_path=row_photo["originalRelativePath"], category=row_photo.get("category") or "")
+                    for row_photo in values["photos"]
+                ])
+            charge_selection_credit(user, row, album.id)
+        return api_success("Gallery draft saved" if not values["photos"] else "Folder created", {"album": album_data(album)}, http_status=201)
 
 
 class AlbumView(APIView):
@@ -278,6 +291,7 @@ class AlbumView(APIView):
                     if PhotoSelection.objects.exclude(pk=album.pk).filter(access_code=code).exists():
                         return api_fail("That access code is already used. Choose another.")
                     album.access_code = code
+                    album.save(update_fields=["access_code"])
                 if int(album.wizard_step or 1) >= 3:
                     album.rules_configured = True
                 album.save()
@@ -288,12 +302,11 @@ class AlbumView(APIView):
                 if not album.photos.exists():
                     return api_fail("Upload at least one photo first.")
                 owner = User.objects.select_for_update().get(pk=request.user.pk)
-                plan = active_selection_plan(owner)
-                if plan is None:
-                    return api_fail("Buy a Photo Selection or All plan to publish a gallery.", data={"code": "selection_credit_required"}, http_status=403)
-                plan.credits_used += 1
-                plan.save(update_fields=["credits_used", "updated_at"])
-                create_credit_transaction(user=owner, credit_type="usage", credits=-1, user_plan=plan, description=f"Photo selection folder {album.id}")
+                if not selection_already_charged(owner, album.id):
+                    plan = active_selection_plan(owner)
+                    if plan is None:
+                        return api_fail("Buy a Photo Selection or All plan to publish a gallery.", data={"code": "selection_credit_required"}, http_status=403)
+                    charge_selection_credit(owner, plan, album.id)
                 album.status = "pending"
                 album.wizard_step = 5
                 album.save(update_fields=["status", "wizard_step"])

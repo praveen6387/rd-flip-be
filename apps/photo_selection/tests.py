@@ -135,10 +135,11 @@ class SelectionTests(SimpleTestCase):
         self.assertIn("expiry_date__gt", filters)
         self.assertIn("credits_total__gt", filters)
 
+    @patch("apps.photo_selection.views.selection_already_charged", return_value=False)
     @patch("apps.photo_selection.views.UserPlan.objects")
     @patch("apps.photo_selection.views.User.objects")
     @patch("apps.photo_selection.views.transaction.atomic", return_value=nullcontext())
-    def test_creation_saves_the_folder_and_photos_then_spends_one_credit(self, atomic, users, plans):
+    def test_creation_saves_the_folder_and_photos_then_spends_one_credit(self, atomic, users, plans, already_charged):
         user = Mock()
         users.select_for_update.return_value.get.return_value = user
         shared = Mock(credits_used=3); shared.plan.product = "all"
@@ -159,25 +160,45 @@ class SelectionTests(SimpleTestCase):
         self.assertEqual(create.call_args.kwargs["status"], "pending")
         self.assertEqual(str(create.call_args.kwargs["id"]), "11111111-1111-1111-1111-111111111111")
 
+    @patch("apps.photo_selection.views.selection_already_charged", return_value=False)
     @patch("apps.photo_selection.views.UserPlan.objects")
     @patch("apps.photo_selection.views.User.objects")
     @patch("apps.photo_selection.views.transaction.atomic", return_value=nullcontext())
-    def test_draft_folder_is_saved_without_charging(self, atomic, users, plans):
-        users.select_for_update.return_value.get.return_value = Mock()
+    def test_first_draft_spends_one_credit(self, atomic, users, plans, already_charged):
+        user = Mock()
+        users.select_for_update.return_value.get.return_value = user
         specific = Mock(credits_used=1)
         specific.plan.product = "photo_selection"
         plans.select_for_update.return_value.filter.return_value.select_related.return_value.order_by.return_value = [specific]
         request = self.factory.post("/", {"id": "11111111-1111-1111-1111-111111111111", "clientName": "Client", "folderName": "Wedding", "wizardStep": 2}, format="json")
         force_authenticate(request, user=Mock(is_authenticated=True))
         with patch("apps.photo_selection.views.PhotoSelection.objects.create") as create, patch.object(SelectionPhoto.objects, "bulk_create") as saved_photos, patch("apps.photo_selection.views.create_credit_transaction") as ledger, patch("apps.photo_selection.views.album_data", return_value={}):
-            create.return_value = PhotoSelection(client_name="Client", folder_name="Wedding", status="draft")
+            create.return_value = PhotoSelection(id="11111111-1111-1111-1111-111111111111", client_name="Client", folder_name="Wedding", status="draft")
             response = AlbumsView.as_view()(request)
         self.assertEqual(response.status_code, 201)
         saved_photos.assert_not_called()
-        ledger.assert_not_called()
-        self.assertEqual(specific.credits_used, 1)
+        self.assertEqual(specific.credits_used, 2)
+        self.assertEqual(ledger.call_args.kwargs["credits"], -1)
+        self.assertEqual(ledger.call_args.kwargs["user_plan"], specific)
         self.assertEqual(create.call_args.kwargs["status"], "draft")
         self.assertEqual(create.call_args.kwargs["wizard_step"], 2)
+
+    @patch("apps.photo_selection.views.album_data", return_value={})
+    @patch("apps.photo_selection.views.selection_already_charged", return_value=True)
+    @patch("apps.photo_selection.views.User.objects")
+    @patch("apps.photo_selection.views.get_object_or_404")
+    @patch("apps.photo_selection.views.transaction.atomic", return_value=nullcontext())
+    def test_publish_does_not_charge_a_gallery_again(self, atomic, get_album, users, already_charged, album_data):
+        album = Mock(status="draft", id="album-id", wizard_step=4)
+        album.photos.exists.return_value = True
+        get_album.return_value = album
+        request = self.factory.post("/", {"action": "publish"}, format="json")
+        force_authenticate(request, user=Mock(is_authenticated=True, pk=1))
+        with patch("apps.photo_selection.views.create_credit_transaction") as ledger:
+            response = AlbumView.as_view()(request, album_id="album-id")
+        self.assertEqual(response.status_code, 200)
+        ledger.assert_not_called()
+        self.assertEqual(album.status, "pending")
 
     @patch("apps.photo_selection.views.album_data", return_value={})
     @patch("apps.photo_selection.views.get_object_or_404")
