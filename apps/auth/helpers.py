@@ -74,7 +74,7 @@ def send_password_reset_email(user, raw_token: str) -> None:
     link = build_password_reset_link(raw_token)
     try:
         send_mail(
-            subject="Reset your RD Flip password",
+            subject="Reset your Nexpic password",
             message=(
                 f"Hi {user.first_name or 'there'},\n\n"
                 "Use this link to reset your password. "

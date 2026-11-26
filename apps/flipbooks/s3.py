@@ -54,6 +54,11 @@ def _fresh_s3_client():
     return boto3.client("s3", **_s3_client_kwargs())
 
 
+def read_object(bucket, key):
+    obj = _fresh_s3_client().get_object(Bucket=bucket, Key=key)
+    return obj["Body"].read(), obj.get("ContentType") or "application/octet-stream"
+
+
 def presign_image_urls(urls: list[str | None]) -> list[str | None]:
     """
     Sign S3 image URLs (local HMAC, no S3 HTTP).

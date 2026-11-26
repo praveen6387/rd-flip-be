@@ -1,11 +1,15 @@
 import hashlib
 import hmac
+import io
 import logging
 import os
+import re
 import time
+import zipfile
 from datetime import date, datetime
 from django.db import IntegrityError, transaction
 from django.db.models import F
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import serializers
@@ -16,7 +20,7 @@ from django.conf import settings
 from rd_flip_be.models import CreditTransaction, PhotoSelection, SelectionPhoto, User, UserPlan
 from rd_flip_be.credits import create_credit_transaction
 from rd_flip_be.responses import api_success, api_fail
-from apps.flipbooks.s3 import canonical_image_url, delete_s3_prefix, presign_image_url, presign_image_urls
+from apps.flipbooks.s3 import canonical_image_url, delete_s3_prefix, parse_s3_url, presign_image_url, presign_image_urls, read_object
 from apps.photo_selection.selection import bool_attr, confirm_error, confirmation_snapshot, apply_snapshot, confirm_selection, decimal_attr, int_attr, mode_of, public_rules, toggle_photo, update_photo_details
 
 logger = logging.getLogger(__name__)
@@ -340,6 +344,57 @@ class AlbumView(APIView):
                     album.status = "pending"
                     album.save(update_fields=["status"])
         return api_success("Folder updated", {"album": {"id": str(album.id), "status": album.status}})
+
+
+def selection_zip_name(photo, used):
+    raw = (photo.original_relative_path or photo.original_name or "photo").replace("\\", "/")
+    parts = [part for part in raw.split("/") if part not in ("", ".", "..")]
+    relative = "/".join(parts) or "photo"
+    if relative not in used:
+        used.add(relative)
+        return relative
+    stem, dot, ext = relative.rpartition(".")
+    base = stem if dot else relative
+    suffix = ext if dot else ""
+    index = 2
+    while True:
+        candidate = f"{base}-{index}.{suffix}" if suffix else f"{base}-{index}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        index += 1
+
+
+class AlbumDownloadView(APIView):
+    permission_classes = (IsAuthenticated,)
+
+    def get(self, request, album_id):
+        album = get_object_or_404(PhotoSelection, pk=album_id, user=request.user)
+        if album.status != "selected":
+            return api_fail("The client must submit their selection before downloading.")
+        photos = list(album.photos.filter(selected=True))
+        if not photos:
+            return api_fail("No photos have been selected.")
+        buffer = io.BytesIO()
+        used = set()
+        with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_STORED) as archive:
+            for photo in photos:
+                parsed = parse_s3_url(photo.image_url or "")
+                if parsed is None:
+                    return api_fail("A selected photo has no stored file.")
+                bucket, key = parsed
+                if not key.startswith(f"photo-selection/{album.id}/"):
+                    return api_fail("A selected photo file is not in this gallery.")
+                try:
+                    body, _content_type = read_object(bucket, key)
+                except Exception:
+                    logger.exception("Could not read stored photo %s", photo.id)
+                    return api_fail("Could not read a stored photo.")
+                archive.writestr(selection_zip_name(photo, used), body)
+        filename = re.sub(r"[^A-Za-z0-9_-]+", "_", album.folder_name or "selection").strip("_") or "selection"
+        response = HttpResponse(buffer.getvalue(), content_type="application/zip")
+        response["Content-Disposition"] = f'attachment; filename="{filename}-selected.zip"'
+        return response
 
 
 class PhotoView(APIView):
