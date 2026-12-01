@@ -132,28 +132,62 @@ def date_text(value):
     return ""
 
 
-def public_watermark(user):
-    enabled = getattr(user, "watermark_enabled", True)
-    if not isinstance(enabled, bool):
-        return {"enabled": False, "text": "", "position": "bottom-right", "opacity": 0.45, "logoUrl": "", "includeLogo": False}
-    text = getattr(user, "watermark_text", "")
-    text = text.strip() if isinstance(text, str) else ""
-    studio = getattr(user, "studio_name", "")
-    if not text and isinstance(studio, str) and studio.strip():
-        text = f"© {studio.strip()}"
-    position = getattr(user, "watermark_position", "bottom-right")
+def watermark_style(user):
+    position = getattr(user, "watermark_position", "bottom-right") if user else "bottom-right"
     if position not in {"bottom-right", "bottom-left", "top-right", "top-left", "center", "diagonal"}:
         position = "bottom-right"
     try:
-        opacity = float(getattr(user, "watermark_opacity", 0.45))
+        opacity = float(getattr(user, "watermark_opacity", 0.45) if user else 0.45)
     except (TypeError, ValueError):
         opacity = 0.45
+    return position, opacity
+
+
+def profile_watermark_text(user):
+    text = getattr(user, "watermark_text", "") if user else ""
+    text = text.strip() if isinstance(text, str) else ""
+    studio = getattr(user, "studio_name", "") if user else ""
+    if not text and isinstance(studio, str) and studio.strip():
+        text = f"© {studio.strip()}"
+    return text
+
+
+def owned_studio_logo(user, value):
+    raw = canonical_image_url(value or "")
+    if not raw:
+        return ""
+    user_id = getattr(user, "user_id", "")
+    bucket = settings.AWS_S3_BUCKET
+    region = settings.AWS_S3_REGION
+    prefix = f"https://{bucket}.s3.{region}.amazonaws.com/studio-logo/{user_id}/"
+    name = raw[len(prefix):] if raw.startswith(prefix) else ""
+    if not bucket or not user_id or not name or "/" in name or name in {".", ".."}:
+        return None
+    return raw
+
+
+def public_watermark(user, album=None):
+    position, opacity = watermark_style(user)
+    empty = {"enabled": False, "text": "", "position": position, "opacity": opacity, "logoUrl": "", "includeLogo": False}
+    kind = getattr(album, "watermark_kind", "") if album is not None else ""
+    kind = kind.strip() if isinstance(kind, str) else ""
+    if kind == "none":
+        return empty
+    if kind in {"text", "logo", "both"}:
+        text = profile_watermark_text(user) if kind in {"text", "both"} else ""
+        logo = getattr(user, "watermark_logo_url", "") if kind in {"logo", "both"} else ""
+        logo = logo.strip() if isinstance(logo, str) else ""
+        signed = presign_image_url(logo) if logo else ""
+        return {**empty, "enabled": bool(text or signed), "text": text, "logoUrl": signed or "", "includeLogo": bool(signed)}
+    enabled = getattr(user, "watermark_enabled", True)
+    if not isinstance(enabled, bool):
+        return empty
+    text = profile_watermark_text(user) if enabled else ""
     include = getattr(user, "watermark_include_logo", False)
     logo = getattr(user, "watermark_logo_url", "")
     logo = logo.strip() if isinstance(include, bool) and include and isinstance(logo, str) else ""
     signed = presign_image_url(logo) if enabled and logo else ""
-    shown_text = text if enabled else ""
-    return {"enabled": bool(shown_text or signed), "text": shown_text, "position": position, "opacity": opacity, "logoUrl": signed or "", "includeLogo": bool(signed)}
+    return {**empty, "enabled": bool(text or signed), "text": text, "logoUrl": signed or "", "includeLogo": bool(signed)}
 
 
 def public_studio(user):
@@ -184,11 +218,12 @@ def album_data(album, public=False):
     if public:
         owner = getattr(album, "user", None)
         submitted = getattr(album, "submitted_at", None)
-        data["watermark"] = public_watermark(owner)
+        data["watermark"] = public_watermark(owner, album)
         data["studio"] = public_studio(owner)
         data["submittedAt"] = submitted.isoformat() if isinstance(submitted, datetime) else ""
     if not public:
-        data.update(phone=album.phone, whatsapp=text_attr(album, "whatsapp"), clientEmail=text_attr(album, "client_email"), eventDate=date_text(getattr(album, "event_date", None)), selectionDeadline=date_text(getattr(album, "selection_deadline", None)), photographerNotes=text_attr(album, "photographer_notes"), originalFolderPath=album.original_folder_path, shareToken=str(album.share_token), accessCode=album.access_code, selectionMode=album.selection_mode if isinstance(getattr(album, "selection_mode", None), str) else "UNLIMITED", requiredPhotos=int_attr(album, "required_photos", 100), includedPhotos=int_attr(album, "included_photos", 100), allowExtraPhotos=bool_attr(album, "allow_extra_photos", True), strictLimit=bool_attr(album, "strict_limit", False), maxSelectionLimit=int_attr(album, "max_selection_limit", 100), photosPerSheet=int_attr(album, "photos_per_sheet", 4), includedSheets=int_attr(album, "included_sheets", 25), enableExtraPhotoPricing=bool_attr(album, "enable_extra_photo_pricing", False), extraPhotoPrice=float(decimal_attr(album, "extra_photo_price")), enableExtraSheetPricing=bool_attr(album, "enable_extra_sheet_pricing", False), extraSheetPrice=float(decimal_attr(album, "extra_sheet_price")))
+        stored_logo = text_attr(album, "watermark_logo_url")
+        data.update(phone=album.phone, whatsapp=text_attr(album, "whatsapp"), clientEmail=text_attr(album, "client_email"), eventDate=date_text(getattr(album, "event_date", None)), selectionDeadline=date_text(getattr(album, "selection_deadline", None)), photographerNotes=text_attr(album, "photographer_notes"), originalFolderPath=album.original_folder_path, shareToken=str(album.share_token), accessCode=album.access_code, selectionMode=album.selection_mode if isinstance(getattr(album, "selection_mode", None), str) else "UNLIMITED", requiredPhotos=int_attr(album, "required_photos", 100), includedPhotos=int_attr(album, "included_photos", 100), allowExtraPhotos=bool_attr(album, "allow_extra_photos", True), strictLimit=bool_attr(album, "strict_limit", False), maxSelectionLimit=int_attr(album, "max_selection_limit", 100), photosPerSheet=int_attr(album, "photos_per_sheet", 4), includedSheets=int_attr(album, "included_sheets", 25), enableExtraPhotoPricing=bool_attr(album, "enable_extra_photo_pricing", False), extraPhotoPrice=float(decimal_attr(album, "extra_photo_price")), enableExtraSheetPricing=bool_attr(album, "enable_extra_sheet_pricing", False), extraSheetPrice=float(decimal_attr(album, "extra_sheet_price")), watermarkKind=text_attr(album, "watermark_kind"), watermarkText=text_attr(album, "watermark_text"), watermarkLogoUrl=stored_logo, watermarkLogoPreview=presign_image_url(stored_logo) if stored_logo else "")
     return data
 
 
@@ -242,7 +277,7 @@ class AlbumsView(APIView):
                     for row_photo in values["photos"]
                 ])
             charge_selection_credit(user, row, album.id)
-        return api_success("Gallery draft saved" if not values["photos"] else "Folder created", {"album": album_data(album)}, http_status=201)
+        return api_success("Selection draft saved" if not values["photos"] else "Folder created", {"album": album_data(album)}, http_status=201)
 
 
 class AlbumView(APIView):
@@ -272,7 +307,7 @@ class AlbumView(APIView):
                 return api_success("Selection reopened", {"album": album_data(album)})
             if request.data.get("action") == "save":
                 if album.status != "draft":
-                    return api_fail("This gallery is already published.")
+                    return api_fail("This selection is already published.")
                 for key, field in (("clientName", "client_name"), ("phone", "phone"), ("whatsapp", "whatsapp"), ("clientEmail", "client_email"), ("photographerNotes", "photographer_notes"), ("folderName", "folder_name"), ("originalFolderPath", "original_folder_path"), ("welcomeMessage", "welcome_message"), ("selectionMode", "selection_mode")):
                     if key in request.data:
                         setattr(album, field, request.data.get(key) or "")
@@ -296,6 +331,19 @@ class AlbumView(APIView):
                         return api_fail("That access code is already used. Choose another.")
                     album.access_code = code
                     album.save(update_fields=["access_code"])
+                if "watermarkKind" in request.data:
+                    kind = str(request.data.get("watermarkKind") or "").strip()
+                    if kind not in {"none", "text", "logo", "both"}:
+                        return api_fail("Choose text, a logo, both, or no watermark.")
+                    text = profile_watermark_text(request.user)
+                    logo = owned_studio_logo(request.user, getattr(request.user, "watermark_logo_url", ""))
+                    if kind in {"text", "both"} and not text:
+                        return api_fail("Save a watermark text on your profile first.")
+                    if kind in {"logo", "both"} and not logo:
+                        return api_fail("Save a studio logo on your profile first.")
+                    album.watermark_kind = kind
+                    album.watermark_text = ""
+                    album.watermark_logo_url = ""
                 if int(album.wizard_step or 1) >= 3:
                     album.rules_configured = True
                 album.save()
@@ -309,12 +357,12 @@ class AlbumView(APIView):
                 if not selection_already_charged(owner, album.id):
                     plan = active_selection_plan(owner)
                     if plan is None:
-                        return api_fail("Buy a Photo Selection or All plan to publish a gallery.", data={"code": "selection_credit_required"}, http_status=403)
+                        return api_fail("Buy a Photo Selection or All plan to publish a selection.", data={"code": "selection_credit_required"}, http_status=403)
                     charge_selection_credit(owner, plan, album.id)
                 album.status = "pending"
                 album.wizard_step = 5
                 album.save(update_fields=["status", "wizard_step"])
-                return api_success("Gallery published", {"album": album_data(album)})
+                return api_success("Selection published", {"album": album_data(album)})
             else:
                 photos = request.data.get("photos")
                 if not isinstance(photos, list) or not photos:
@@ -384,7 +432,7 @@ class AlbumDownloadView(APIView):
                     return api_fail("A selected photo has no stored file.")
                 bucket, key = parsed
                 if not key.startswith(f"photo-selection/{album.id}/"):
-                    return api_fail("A selected photo file is not in this gallery.")
+                    return api_fail("A selected photo file is not in this selection.")
                 try:
                     body, _content_type = read_object(bucket, key)
                 except Exception:
@@ -406,7 +454,7 @@ class PhotoView(APIView):
         with transaction.atomic():
             album = get_object_or_404(PhotoSelection.objects.select_for_update(), pk=album_id, user=request.user)
             if album.status == "selected":
-                return api_fail("This gallery is locked.")
+                return api_fail("This selection is locked.")
             photo = get_object_or_404(SelectionPhoto, pk=photo_id, album=album)
             current = photo.rotation if photo.rotation in (0, 90, 180, 270) else 0
             photo.rotation = (current + 90) % 360

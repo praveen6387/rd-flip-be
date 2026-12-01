@@ -4,7 +4,7 @@ from decimal import Decimal
 from rd_flip_be.responses import api_fail, api_success
 
 MODES = {"UNLIMITED", "FIXED", "MIN_EXTRA"}
-LOCKED = "This gallery has been confirmed and locked. Selections cannot be changed unless reopened by your photographer."
+LOCKED = "This selection has been confirmed and locked. Selections cannot be changed unless reopened by your photographer."
 
 
 def mode_of(album):
@@ -47,7 +47,7 @@ def select_limit_error(album, current_selected, total=None):
     if mode == "FIXED" and bool_attr(album, "strict_limit", False) and required and current_selected >= required:
         return f"Fixed selection target reached ({required} photos). Please unselect another photo before selecting this one."
     if mode == "MIN_EXTRA" and bool_attr(album, "allow_extra_photos", True) is False and included and current_selected >= included:
-        return f"Extra photos are disabled for this gallery. Selection limit is {included} photos."
+        return f"Extra photos are disabled for this selection. Selection limit is {included} photos."
     if bool_attr(album, "strict_limit", False):
         maximum = capped(int_attr(album, "max_selection_limit", 100), total or 0)
         if maximum and current_selected >= maximum:
@@ -206,7 +206,7 @@ def toggle_photo(album, photo, is_selected):
 
 def update_photo_details(album, photo, payload):
     if album.status == "selected":
-        return api_fail("This gallery has been confirmed and locked. Photo details cannot be changed.", data={"isLocked": True}, http_status=403)
+        return api_fail("This selection has been confirmed and locked. Photo details cannot be changed.", data={"isLocked": True}, http_status=403)
     if not photo.selected:
         message = select_limit_error(album, album.photos.filter(selected=True).count(), album.photos.count())
         if message:
