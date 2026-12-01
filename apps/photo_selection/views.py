@@ -215,10 +215,10 @@ def album_data(album, public=False):
     data = {"id": str(album.id), "clientName": album.client_name, "folderName": album.folder_name,
             "status": album.status, "createdAt": album.created_at, "photoCount": len(photos),
             "selectedCount": selected_count, "photos": photos, "rules": public_rules(album, len(photos), selected_count), "wizardStep": getattr(album, "wizard_step", 1) or 1, "welcomeMessage": getattr(album, "welcome_message", "") or ""}
+    owner = getattr(album, "user", None)
+    data["watermark"] = public_watermark(owner, album)
     if public:
-        owner = getattr(album, "user", None)
         submitted = getattr(album, "submitted_at", None)
-        data["watermark"] = public_watermark(owner, album)
         data["studio"] = public_studio(owner)
         data["submittedAt"] = submitted.isoformat() if isinstance(submitted, datetime) else ""
     if not public:
@@ -252,7 +252,7 @@ class AlbumsView(APIView):
     permission_classes = (IsAuthenticated,)
 
     def get(self, request):
-        return api_success("Folders fetched", {"albums": [album_data(a) for a in PhotoSelection.objects.filter(user=request.user).prefetch_related("photos")]})
+        return api_success("Folders fetched", {"albums": [album_data(a) for a in PhotoSelection.objects.filter(user=request.user).select_related("user").prefetch_related("photos")]})
 
     def post(self, request):
         serializer = CreateSerializer(data=request.data)
