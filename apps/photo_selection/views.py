@@ -132,6 +132,27 @@ def date_text(value):
     return ""
 
 
+def deadline_passed(album):
+    deadline = getattr(album, "selection_deadline", None)
+    return bool(deadline and timezone.localdate() > deadline)
+
+
+def deadline_fields(album):
+    requested = getattr(album, "reopen_requested_at", None)
+    passed = deadline_passed(album)
+    return {
+        "deadlinePassed": passed,
+        "reopenRequested": bool(requested) and passed,
+        "reopenRequestedAt": requested.isoformat() if isinstance(requested, datetime) else "",
+    }
+
+
+def deadline_block(album):
+    if deadline_passed(album) and album.status != "selected":
+        return api_fail("The selection deadline has passed. Ask the studio to reopen it.", http_status=403)
+    return None
+
+
 def watermark_style(user):
     position = getattr(user, "watermark_position", "bottom-right") if user else "bottom-right"
     if position not in {"bottom-right", "bottom-left", "top-right", "top-left", "center", "diagonal"}:
@@ -217,6 +238,9 @@ def album_data(album, public=False):
             "selectedCount": selected_count, "photos": photos, "rules": public_rules(album, len(photos), selected_count), "wizardStep": getattr(album, "wizard_step", 1) or 1, "welcomeMessage": getattr(album, "welcome_message", "") or ""}
     owner = getattr(album, "user", None)
     data["watermark"] = public_watermark(owner, album)
+    data.update(deadline_fields(album))
+    if public and data["deadlinePassed"] and album.status != "selected":
+        data["photos"] = []
     if public:
         submitted = getattr(album, "submitted_at", None)
         data["studio"] = public_studio(owner)
@@ -305,6 +329,18 @@ class AlbumView(APIView):
                 album.status = "pending"
                 album.save(update_fields=["status"])
                 return api_success("Selection reopened", {"album": album_data(album)})
+            if request.data.get("action") == "extendDeadline":
+                raw = str(request.data.get("selectionDeadline") or "")[:10]
+                try:
+                    new_deadline = datetime.strptime(raw, "%Y-%m-%d").date()
+                except ValueError:
+                    return api_fail("Choose a new selection deadline.")
+                if new_deadline < timezone.localdate():
+                    return api_fail("The new deadline must be today or later.")
+                album.selection_deadline = new_deadline
+                album.reopen_requested_at = None
+                album.save(update_fields=["selection_deadline", "reopen_requested_at"])
+                return api_success("Selection deadline extended", {"album": album_data(album)})
             if request.data.get("action") == "save":
                 if album.status != "draft":
                     return api_fail("This selection is already published.")
@@ -490,6 +526,9 @@ class PublicAlbumView(APIView):
             album = get_object_or_404(PhotoSelection.objects.select_for_update(), share_token=token, status__in=["pending", "selected"])
             if not visitor_can_open(request, album):
                 return api_fail("Enter the client code for this folder.", http_status=403)
+            blocked = deadline_block(album)
+            if blocked:
+                return blocked
             if album.status == "selected":
                 return api_fail("This selection has already been submitted.", http_status=409)
             ids = request.data.get("selectedIds")
@@ -519,6 +558,9 @@ class PublicPhotoView(APIView):
             album = get_object_or_404(PhotoSelection.objects.select_for_update(), share_token=token, status__in=["pending", "selected"])
             if not visitor_can_open(request, album):
                 return api_fail("Enter the client code for this folder.", http_status=403)
+            blocked = deadline_block(album)
+            if blocked:
+                return blocked
             photo = get_object_or_404(SelectionPhoto, pk=photo_id, album=album)
             if any(key in request.data for key in ("rating", "coverType", "notes")):
                 return update_photo_details(album, photo, request.data)
@@ -533,6 +575,9 @@ class PublicConfirmView(APIView):
             album = get_object_or_404(PhotoSelection.objects.select_for_update(), share_token=token, status__in=["pending", "selected"])
             if not visitor_can_open(request, album):
                 return api_fail("Enter the client code for this folder.", http_status=403)
+            blocked = deadline_block(album)
+            if blocked:
+                return blocked
             failed = confirm_selection(album, request.data.get("confirmedByName"), request.data.get("notes"))
             if failed:
                 return failed
@@ -540,6 +585,24 @@ class PublicConfirmView(APIView):
             album.submitted_at = timezone.now()
             album.save(update_fields=["status", "submitted_at", "confirmed_by_name", "confirmation_notes", "confirmed_selected_count", "extra_photos_count", "extra_sheets_count", "estimated_sheets", "extra_photo_charge", "extra_sheet_charge", "total_extra_charge"])
         return api_success("Final photo selection confirmed successfully! Your selections are now locked.", {"album": album_data(album, public=True)})
+
+
+class PublicReopenRequestView(APIView):
+    permission_classes = (AllowAny,)
+
+    def post(self, request, token):
+        with transaction.atomic():
+            album = get_object_or_404(PhotoSelection.objects.select_for_update(), share_token=token, status__in=["pending", "selected"])
+            if not visitor_can_open(request, album):
+                return api_fail("Enter the client code for this folder.", http_status=403)
+            if album.status == "selected":
+                return api_fail("This selection is already confirmed.")
+            if not deadline_passed(album):
+                return api_fail("This selection is still open.")
+            if not album.reopen_requested_at:
+                album.reopen_requested_at = timezone.now()
+                album.save(update_fields=["reopen_requested_at"])
+        return api_success("Reopen request sent", {"album": album_data(album, public=True)})
 
 
 class PublicSyncView(APIView):

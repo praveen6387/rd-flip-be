@@ -552,6 +552,7 @@ class PhotoSelection(models.Model):
     client_email = models.CharField(max_length=255, blank=True, default="")
     event_date = models.DateField(null=True, blank=True)
     selection_deadline = models.DateField(null=True, blank=True)
+    reopen_requested_at = models.DateTimeField(null=True, blank=True)
     photographer_notes = models.TextField(blank=True, default="")
     folder_name = models.CharField(max_length=255)
     original_folder_path = models.CharField(max_length=2048)
