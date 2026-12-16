@@ -1,3 +1,5 @@
+import logging
+
 from django.db.models import OuterRef, Prefetch, Subquery
 from django.utils import timezone
 from rest_framework import status
@@ -12,6 +14,7 @@ from apps.flipbooks.engagement import (
     toggle_like,
     visitor_id_from_request,
 )
+from apps.flipbooks.s3 import delete_flipbook_images
 from apps.flipbooks.serializers import (
     CreateFlipbookSerializer,
     FlipbookListSerializer,
@@ -20,6 +23,8 @@ from apps.flipbooks.serializers import (
 )
 from rd_flip_be.models import Flipbook, FlipbookPage
 from rd_flip_be.responses import api_fail, api_success
+
+logger = logging.getLogger(__name__)
 
 
 class FlipbookListView(APIView):
@@ -95,6 +100,8 @@ class PublicFlipbookView(APIView):
                 "total_pages",
                 "active_until",
                 "song_id",
+                "song_start",
+                "song_end",
                 "song__id",
                 "song__audio_url",
                 "song__is_active",
@@ -190,8 +197,19 @@ class FlipbookDetailView(APIView):
                 http_status=status.HTTP_404_NOT_FOUND,
             )
 
+        image_urls = list(flipbook.pages.values_list("image_url", flat=True))
+        try:
+            delete_flipbook_images(image_urls)
+        except Exception:
+            logger.exception("Could not delete flipbook images for %s", flipbook.id)
+            return api_fail(
+                message="Could not delete the stored photos. The flipbook was kept.",
+                details="Could not delete the stored photos. The flipbook was kept.",
+            )
+
         flipbook.is_active = False
         flipbook.updated_by = request.user.user_id
         flipbook.save(update_fields=["is_active", "updated_by", "updated_at"])
+        flipbook.pages.exclude(image_url="").update(image_url="")
 
         return api_success(message="Flipbook deleted")

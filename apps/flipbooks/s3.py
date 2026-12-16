@@ -103,6 +103,24 @@ def _delete_keys(client, bucket, keys):
             client.delete_object(Bucket=bucket, Key=key)
 
 
+def delete_flipbook_images(urls):
+    bucket_name = settings.AWS_S3_BUCKET
+    keys = []
+    for url in urls:
+        parsed = parse_s3_url(url or "")
+        if parsed is None:
+            continue
+        bucket, key = parsed
+        if bucket != bucket_name or not key.startswith("flipbooks/") or ".." in key:
+            continue
+        keys.append(key)
+    if not keys:
+        return
+    if not bucket_name:
+        raise RuntimeError("S3 is not configured.")
+    _delete_keys(_fresh_s3_client(), bucket_name, keys)
+
+
 def delete_s3_prefix(prefix):
     if not isinstance(prefix, str) or not prefix.startswith("photo-selection/") or prefix.count("/") != 2 or ".." in prefix:
         raise RuntimeError("Invalid photo folder.")

@@ -339,6 +339,8 @@ class Flipbook(models.Model):
         null=True,
         blank=True,
     )
+    song_start = models.FloatField(null=True, blank=True)
+    song_end = models.FloatField(null=True, blank=True)
 
     active_until = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)

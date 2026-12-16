@@ -1,9 +1,12 @@
 from rest_framework import serializers
 
+from apps.flipbooks.s3 import presign_image_url
 from rd_flip_be.models import Song
 
 
 class SongSerializer(serializers.ModelSerializer):
+    audio_url = serializers.SerializerMethodField()
+
     class Meta:
         model = Song
         fields = (
@@ -13,6 +16,9 @@ class SongSerializer(serializers.ModelSerializer):
             "description",
             "audio_url",
         )
+
+    def get_audio_url(self, obj):
+        return presign_image_url(obj.audio_url) or ""
 
 
 class CreateSongSerializer(serializers.Serializer):

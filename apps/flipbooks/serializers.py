@@ -112,14 +112,24 @@ class PublicFlipbookSerializer(serializers.ModelSerializer):
             "total_pages",
             "active_until",
             "audio_url",
+            "song_start",
+            "song_end",
             "pages",
         )
 
     def get_audio_url(self, obj):
         song = getattr(obj, "song", None)
         if song and song.is_active:
-            return song.audio_url or ""
+            return presign_image_url(song.audio_url) or ""
         return ""
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        song = getattr(instance, "song", None)
+        if not song or not song.is_active:
+            data["song_start"] = None
+            data["song_end"] = None
+        return data
 
     def get_pages(self, obj):
         if self.context.get("omit_pages"):
@@ -152,6 +162,8 @@ class CreateFlipbookSerializer(serializers.Serializer):
     song_id = serializers.IntegerField(
         required=False, allow_null=True, default=None
     )
+    song_start = serializers.FloatField(required=False, allow_null=True, default=None)
+    song_end = serializers.FloatField(required=False, allow_null=True, default=None)
 
     def validate_images(self, images):
         if not images:
@@ -174,6 +186,31 @@ class CreateFlipbookSerializer(serializers.Serializer):
         if song is None:
             raise serializers.ValidationError("Song not found.")
         return song.pk
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if not attrs.get("song_id"):
+            attrs["song_start"] = None
+            attrs["song_end"] = None
+            return attrs
+
+        start = attrs.get("song_start")
+        end = attrs.get("song_end")
+        if start is None and end is None:
+            return attrs
+        if start is None or end is None:
+            raise serializers.ValidationError(
+                "Choose both the start and the end of the song clip."
+            )
+        start = round(float(start), 2)
+        end = round(float(end), 2)
+        if start < 0 or end < 0:
+            raise serializers.ValidationError("Song clip times cannot be negative.")
+        if end - start < 1:
+            raise serializers.ValidationError("Keep at least 1 second of the song.")
+        attrs["song_start"] = start
+        attrs["song_end"] = end
+        return attrs
 
     def _branding_from_user(self, user) -> dict:
         return {
@@ -227,6 +264,8 @@ class CreateFlipbookSerializer(serializers.Serializer):
                 total_pages=len(images),
                 flip_id=unique_flip_id(),
                 song_id=validated_data.get("song_id") or None,
+                song_start=validated_data.get("song_start"),
+                song_end=validated_data.get("song_end"),
                 active_until=resolve_active_until(user),
                 created_by=user.user_id,
                 updated_by=user.user_id,
