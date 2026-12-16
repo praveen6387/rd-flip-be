@@ -571,6 +571,7 @@ class PhotoSelection(models.Model):
     rules_configured = models.BooleanField(default=False)
     wizard_step = models.PositiveSmallIntegerField(default=1)
     welcome_message = models.TextField(blank=True, default="")
+    client_download_enabled = models.BooleanField(default=True)
     watermark_kind = models.CharField(max_length=10, blank=True, default="")
     watermark_text = models.CharField(max_length=120, blank=True, default="")
     watermark_logo_url = models.CharField(max_length=500, blank=True, default="")

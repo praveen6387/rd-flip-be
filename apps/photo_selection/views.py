@@ -39,6 +39,7 @@ class CreateSerializer(serializers.Serializer):
     originalFolderPath = serializers.CharField(max_length=2048, required=False, allow_blank=True, default="")
     wizardStep = serializers.IntegerField(min_value=1, max_value=5, required=False, default=1)
     welcomeMessage = serializers.CharField(required=False, allow_blank=True, default="", max_length=4000)
+    clientDownloadEnabled = serializers.BooleanField(required=False, default=True)
     selectionMode = serializers.ChoiceField(choices=["UNLIMITED", "FIXED", "MIN_EXTRA"], required=False, default="UNLIMITED")
     requiredPhotos = serializers.IntegerField(min_value=1, max_value=100000, required=False, default=100)
     includedPhotos = serializers.IntegerField(min_value=1, max_value=100000, required=False, default=100)
@@ -235,7 +236,7 @@ def album_data(album, public=False):
     selected_count = sum(photo["selected"] for photo in photos)
     data = {"id": str(album.id), "clientName": album.client_name, "folderName": album.folder_name,
             "status": album.status, "createdAt": album.created_at, "photoCount": len(photos),
-            "selectedCount": selected_count, "photos": photos, "rules": public_rules(album, len(photos), selected_count), "wizardStep": getattr(album, "wizard_step", 1) or 1, "welcomeMessage": getattr(album, "welcome_message", "") or ""}
+            "selectedCount": selected_count, "photos": photos, "rules": public_rules(album, len(photos), selected_count), "wizardStep": getattr(album, "wizard_step", 1) or 1, "welcomeMessage": getattr(album, "welcome_message", "") or "", "clientDownloadEnabled": bool_attr(album, "client_download_enabled", True)}
     owner = getattr(album, "user", None)
     data["watermark"] = public_watermark(owner, album)
     data.update(deadline_fields(album))
@@ -290,7 +291,7 @@ class AlbumsView(APIView):
             for attempt in range(20):
                 try:
                     with transaction.atomic():
-                        album = PhotoSelection.objects.create(id=values["id"], user=user, client_name=values["clientName"], phone=values["phone"], whatsapp=values["whatsapp"], client_email=values["clientEmail"], event_date=values.get("eventDate"), selection_deadline=values.get("selectionDeadline"), photographer_notes=values["photographerNotes"], folder_name=values["folderName"], original_folder_path=values["originalFolderPath"], status="draft" if not values["photos"] else "pending", wizard_step=values["wizardStep"], welcome_message=values["welcomeMessage"], selection_mode=values["selectionMode"], required_photos=values["requiredPhotos"], included_photos=values["includedPhotos"], allow_extra_photos=values["allowExtraPhotos"], strict_limit=values["strictLimit"], max_selection_limit=values["maxSelectionLimit"], photos_per_sheet=values["photosPerSheet"], included_sheets=values["includedSheets"], enable_extra_photo_pricing=values["enableExtraPhotoPricing"], extra_photo_price=values["extraPhotoPrice"], enable_extra_sheet_pricing=values["enableExtraSheetPricing"], extra_sheet_price=values["extraSheetPrice"], rules_configured=values["selectionMode"] != "UNLIMITED")
+                        album = PhotoSelection.objects.create(id=values["id"], user=user, client_name=values["clientName"], phone=values["phone"], whatsapp=values["whatsapp"], client_email=values["clientEmail"], event_date=values.get("eventDate"), selection_deadline=values.get("selectionDeadline"), photographer_notes=values["photographerNotes"], folder_name=values["folderName"], original_folder_path=values["originalFolderPath"], status="draft" if not values["photos"] else "pending", wizard_step=values["wizardStep"], welcome_message=values["welcomeMessage"], client_download_enabled=values["clientDownloadEnabled"], selection_mode=values["selectionMode"], required_photos=values["requiredPhotos"], included_photos=values["includedPhotos"], allow_extra_photos=values["allowExtraPhotos"], strict_limit=values["strictLimit"], max_selection_limit=values["maxSelectionLimit"], photos_per_sheet=values["photosPerSheet"], included_sheets=values["includedSheets"], enable_extra_photo_pricing=values["enableExtraPhotoPricing"], extra_photo_price=values["extraPhotoPrice"], enable_extra_sheet_pricing=values["enableExtraSheetPricing"], extra_sheet_price=values["extraSheetPrice"], rules_configured=values["selectionMode"] != "UNLIMITED")
                     break
                 except IntegrityError:
                     if attempt == 19:
@@ -350,7 +351,7 @@ class AlbumView(APIView):
                 for key, field in (("wizardStep", "wizard_step"), ("requiredPhotos", "required_photos"), ("includedPhotos", "included_photos"), ("maxSelectionLimit", "max_selection_limit"), ("photosPerSheet", "photos_per_sheet"), ("includedSheets", "included_sheets")):
                     if key in request.data:
                         setattr(album, field, int(request.data.get(key) or 1))
-                for key, field in (("allowExtraPhotos", "allow_extra_photos"), ("strictLimit", "strict_limit"), ("enableExtraPhotoPricing", "enable_extra_photo_pricing"), ("enableExtraSheetPricing", "enable_extra_sheet_pricing")):
+                for key, field in (("allowExtraPhotos", "allow_extra_photos"), ("strictLimit", "strict_limit"), ("enableExtraPhotoPricing", "enable_extra_photo_pricing"), ("enableExtraSheetPricing", "enable_extra_sheet_pricing"), ("clientDownloadEnabled", "client_download_enabled")):
                     if key in request.data:
                         setattr(album, field, bool(request.data.get(key)))
                 for key, field in (("extraPhotoPrice", "extra_photo_price"), ("extraSheetPrice", "extra_sheet_price")):
